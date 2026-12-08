@@ -10,6 +10,7 @@ include = ["dsp"]
 vendored = ["fm1-base/"]          # fm1-base is a submodule inside the app: its own checks are its own
 words = "words.tsv"
 ble = false
+midi_stamp = true                 # MIDI-Clock in mit Zeitstempel, wo sie ankommt: ruhige Phase im Sync
 tagline = "A raw percussion synth: one voice, eight steps, a clock that turns into a tone"
 repo = "https://github.com/swtdr34mz-afk/RAND"
 licence = "MPL-2.0"

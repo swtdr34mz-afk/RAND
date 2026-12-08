@@ -132,7 +132,10 @@ typedef struct {
     int clock_override;      /* -1: Knopf; sonst Index in RND_CLOCK_MULT (gehaltene Taste) */
     /* externe MIDI-Clock */
     uint32_t counter, last_clock;   /* Samples (last_clock: 0 = noch keine) */
-    float ext_bpm;
+    float ext_bpm, last_ago;
+    uint32_t pulse;                  /* Clock-Impulse seit START (24 pro Viertel) */
+    int wait_clock;                  /* nach START: der erste Impuls ist Step 1 */
+    int locked, left;                /* an der Clock eingerastet; Steps, die bis zum nächsten Impuls-Step frei laufen */
     int ext;                 /* 1: folgt gerade einer MIDI-Clock */
 } rnd_engine;
 
@@ -147,7 +150,12 @@ void rnd_continue(rnd_engine *e);
 int rnd_running(const rnd_engine *e);
 int rnd_step_now(const rnd_engine *e);   /* -1: gestoppt */
 
-void rnd_midi_clock(rnd_engine *e);      /* bei jedem 0xF8 */
+/* MIDI-Sync: jeder Impuls (0xF8) mit seinem Alter in Samples (wie lange er schon da ist, 0 = jetzt). Die Steps
+ * rasten an den Impulsen ein (kein Wegdriften), mit konstanter Verzögerung von RND_SYNC_LAG Samples. */
+#define RND_SYNC_LAG 128.0f
+void rnd_midi_clock(rnd_engine *e, float ago);
+void rnd_midi_start(rnd_engine *e);      /* 0xFA: von vorn, Step 1 beim ersten Impuls */
+void rnd_midi_continue(rnd_engine *e);   /* 0xFB */
 void rnd_trigger(rnd_engine *e, float pitch, float vel);   /* ein Schlag von Hand */
 void rnd_clock_override(rnd_engine *e, int idx);           /* -1 = aus */
 

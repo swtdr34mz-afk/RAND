@@ -15,7 +15,8 @@
  *   SAVE   speichert auf den gewählten Platz; gehalten + PRESET: auf einen anderen Platz
  *   REC    kurz: TRIGGER (ein Schlag); 1 s: der Platz wie gespeichert; 3 s (Plätze 1-8): ab Werk
  *   MIDI Program Change 0-63: die Patterns 1-64
- *   MIDI über USB: Clock, START/STOP/CONTINUE (RAND folgt z.B. SIX MACHINES), Noten spielen die Stimme.
+ *   MIDI über USB: Clock rein (RAND rastet an den Impulsen ein) und raus (wenn es selbst den Takt angibt),
+ *   START/STOP/CONTINUE, Noten spielen die Stimme.
  *   Einstellungen speichern sich selbst, sobald der Sequencer steht. */
 #include "fastmath.h"
 #include "rand_core.h"
@@ -1371,6 +1372,7 @@ void app_init(void)
     ui.in_show = -1;
 }
 
+/* MIDI rein: Clock und Transport (RAND rastet an den Impulsen ein), Program Change, Noten */
 static void midi_in(void)
 {
     uint32_t pkt;
@@ -1378,9 +1380,13 @@ static void midi_in(void)
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu;
         switch (st) {
-        case 0xF8u: rnd_midi_clock(&eng); break;
-        case 0xFAu: rnd_start(&eng); ui.playing = 1; break;
-        case 0xFBu: rnd_continue(&eng); ui.playing = 1; break;
+        case 0xF8u: {                    /* wie alt der Impuls ist (Zeitstempel beim Ankommen): für eine ruhige Phase */
+            float ago = (float)(plat_ticks24() - plat_midi_in_t24()) * (SR / (1e6f * (float)PLAT_TICKS_PER_US));
+            rnd_midi_clock(&eng, ago > 2048.0f ? 0.0f : ago);
+            break;
+        }
+        case 0xFAu: rnd_midi_start(&eng); ui.playing = 1; break;
+        case 0xFBu: rnd_midi_continue(&eng); ui.playing = 1; break;
         case 0xFCu: rnd_stop(&eng); ui.playing = 0; break;
         default:
             if ((st & 0xF0u) == 0xC0u && d1 < NPAT)   /* Program Change: Pattern 1-64 */
@@ -1389,6 +1395,42 @@ static void midi_in(void)
                 rnd_trigger(&eng, 0.5f + ((float)d1 - 60.0f) / 48.0f, (float)d2 / 127.0f);
             break;
         }
+    }
+}
+
+/* MIDI raus über USB, solange RAND selbst den Takt angibt: Clock (24 pro Viertel, immer, damit ein Gerät das Tempo
+ * schon vor dem Start kennt), START mit dem ersten Step, STOP. Folgt RAND einer Clock von außen, schickt es keine
+ * (keine Schleifen). */
+static void midi_clock_out(uint32_t n)
+{
+    static float acc;
+    static uint8_t was_running, was_ext;
+    float spp = SR * 60.0f / (rnd_bpm(&eng) * 24.0f);
+    int run = rnd_running(&eng);
+    if (eng.ext) {
+        was_ext = 1;
+        was_running = (uint8_t)run;
+        return;
+    }
+    if (was_ext) {                       /* die Clock von außen ist weg: ab jetzt wieder selbst */
+        was_ext = 0;
+        acc = 0.0f;
+    }
+    if (run && !was_running) {           /* START, und der erste Impuls gleich mit dem ersten Step */
+        plat_midi_send(0x0Fu | 0xFAu << 8, TO_USB);
+        acc = spp;
+    } else if (!run && was_running) {
+        plat_midi_send(0x0Fu | 0xFCu << 8, TO_USB);
+    }
+    was_running = (uint8_t)run;
+    if (acc >= spp) {
+        plat_midi_send(0x0Fu | 0xF8u << 8, TO_USB);
+        acc -= spp;
+    }
+    acc += (float)n;
+    while (acc >= spp) {                 /* (bei sehr kurzen Blöcken einer, sonst die fälligen) */
+        plat_midi_send(0x0Fu | 0xF8u << 8, TO_USB);
+        acc -= spp;
     }
 }
 
@@ -1412,6 +1454,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     midi_in();
     rnd_render(&eng, bl, br, (int)n);
+    midi_clock_out(n);
     for (i = 0; i < n; i++) {
         lr[2 * i] = (int32_t)(bl[i] * gain);
         lr[2 * i + 1] = (int32_t)(br[i] * gain);

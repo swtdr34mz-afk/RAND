@@ -33,8 +33,16 @@ along a lithium-ion discharge curve: an estimate, not yet calibrated on an FM-1.
 
 Eight steps, each with a **pitch** and a **velocity** knob, length 1 to 8. The **CLOCK** runs from /4 to x128 of the
 tempo's sixteenths: from x32 on the steps come so fast that you hear them as a tone, and the two rows shape its
-waveform. RAND follows **MIDI clock and START / STOP / CONTINUE** over USB (for example from SIX MACHINES); MIDI notes
-play the voice.
+waveform. **MIDI sync over USB, in and out**, nothing to set:
+
+- **In:** send RAND MIDI clock and START / STOP / CONTINUE (Ableton Live, another FM-1, any DAW). Every step that falls
+  on a clock tick is placed on that tick, so RAND stays locked for as long as the clock runs, with no drift (a fixed
+  delay of 128 samples, 2.9 ms, which a DAW can take out with its MIDI clock offset). START begins on step 1 with the
+  first tick. The tempo shows in red while RAND follows; a second without clock and it keeps time on its own again.
+- **Out:** while RAND keeps the time itself, it sends MIDI clock (24 ticks a quarter, always, so a device knows the
+  tempo before it starts) and START / STOP with its PLAY button. While it follows a clock it sends none.
+
+MIDI notes play the voice; Program Change picks the patterns.
 
 ## Pages
 

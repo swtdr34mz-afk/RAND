@@ -68,10 +68,13 @@ void rnd_start(rnd_engine *e)
     e->running = 1;
     e->cur = -1;
     e->to_next = 0.0f;
+    e->wait_clock = 0;
+    e->locked = 0;
 }
 void rnd_stop(rnd_engine *e)
 {
     e->running = 0;
+    e->wait_clock = 0;
     e->cur = -1;
 }
 void rnd_continue(rnd_engine *e) { e->running = 1; }
@@ -82,19 +85,75 @@ float rnd_level(const rnd_engine *e) { return e->v.eg_a.level; }
 
 void rnd_trigger(rnd_engine *e, float pitch, float vel) { voice_trigger(&e->v, pitch, vel); }
 
-/* 24 Pulse pro Viertel: das Tempo aus dem Abstand gemessen, leicht geglättet */
-void rnd_midi_clock(rnd_engine *e)
+/* 24 Pulse pro Viertel. Das Tempo aus dem Abstand (mit den Zeitstempeln genau), und die Phase: an jedem Impuls, auf den
+ * ein Step fällt, wird der Step auf ihn gelegt (RND_SYNC_LAG später, damit er nie zu früh kommen muss). Zwischen den
+ * Impulsen (CLOCK x8 und mehr) laufen die Steps im gemessenen Tempo weiter. */
+static int clock_m4(const rnd_engine *e)  /* Steps pro Viertel (x1 = 4 Sechzehntel) mal ... ganzzahlig: Mult * 4 */
 {
+    int ci = e->clock_override >= 0 ? e->clock_override : rnd_clock_index(e);
+    return (int)(RND_CLOCK_MULT[ci] * 4.0f + 0.5f);
+}
+
+void rnd_midi_clock(rnd_engine *e, float ago)
+{
+    float target = rnd_clamp(RND_SYNC_LAG - ago, 0.0f, RND_SYNC_LAG);
+    if (ago < 0.0f)
+        ago = 0.0f;
     if (e->last_clock) {
-        uint32_t d = e->counter - e->last_clock;
-        if (d > 0u && (float)d < e->sr) {
-            float b = e->sr * 60.0f / ((float)d * 24.0f);
+        float d = (float)(e->counter - e->last_clock) + e->last_ago - ago;
+        if (d > 0.0f && d < e->sr) {
+            float b = e->sr * 60.0f / (d * 24.0f);
             if (b >= 20.0f && b <= 400.0f)
-                e->ext_bpm = e->ext_bpm <= 0.0f ? b : e->ext_bpm * 0.9f + b * 0.1f;
+                e->ext_bpm = e->ext_bpm <= 0.0f ? b : e->ext_bpm * 0.8f + b * 0.2f;
         }
     }
     e->last_clock = e->counter ? e->counter : 1u;
+    e->last_ago = ago;
     e->ext = 1;
+    if (!e->running)
+        return;
+    {
+        uint32_t m4 = (uint32_t)clock_m4(e), g = 24u, b = m4;
+        while (b) {                      /* ggT(24, m4): alle 24/g Impulse fällt ein Step genau auf einen Impuls */
+            uint32_t t = g % b;
+            g = b;
+            b = t;
+        }
+        if (e->wait_clock) {             /* der erste Impuls nach START: Step 1 */
+            e->wait_clock = 0;
+            e->cur = -1;
+            e->pulse = 0;
+        } else if ((e->pulse * m4) % 24u != 0u) {
+            e->pulse++;
+            return;
+        }
+        /* ein Impuls mit Step: was dazwischen frei laufen sollte und noch nicht kam, wird still nachgeholt (die Reihe
+         * bleibt an ihrer Stelle), dann kommt dieser Step genau RND_SYNC_LAG nach dem Impuls, und die eigene Uhr darf
+         * bis zum nächsten Impuls-Step m4/g Steps spielen (diesen eingeschlossen) */
+        if (e->locked)
+            while (e->left > 0) {
+                e->cur = (e->cur + 1) % rnd_length(e);
+                e->left--;
+            }
+        e->to_next = target;
+        e->left = (int)(m4 / g);
+        e->locked = 1;
+    }
+    e->pulse++;
+}
+
+void rnd_midi_start(rnd_engine *e)
+{
+    e->running = 1;
+    e->cur = -1;
+    e->pulse = 0;
+    e->wait_clock = 1;
+}
+
+void rnd_midi_continue(rnd_engine *e)
+{
+    e->running = 1;
+    e->wait_clock = 1;
 }
 
 static void advance(rnd_engine *e)
@@ -115,11 +174,16 @@ void rnd_render(rnd_engine *e, float *l, float *r, int n)
     e->v.lfo_inc = rnd_bpm(e) / 240.0f / e->sr;   /* LFO: ein Takt */
     while (done < n) {
         int chunk = n - done;
-        if (e->running) {
+        if (e->running && !e->wait_clock) {
             int until;
             if (e->to_next <= 0.0f) {
-                advance(e);
-                e->to_next += samples_per_step(e);
+                if (e->locked && e->left <= 0) {   /* eingerastet: der nächste Step wartet auf seinen Impuls */
+                    e->to_next = 1e9f;
+                } else {
+                    advance(e);
+                    e->left--;
+                    e->to_next += samples_per_step(e);
+                }
             }
             until = (int)e->to_next;
             if ((float)until < e->to_next)
@@ -128,14 +192,18 @@ void rnd_render(rnd_engine *e, float *l, float *r, int n)
                 chunk = until < 1 ? 1 : until;
         }
         voice_render(&e->v, out + done, chunk);
-        if (e->running)
+        if (e->running && !e->wait_clock)
             e->to_next -= (float)chunk;
         done += chunk;
     }
     fx_render(e, out, l, r, n);
     e->counter += (uint32_t)n;
-    if (e->ext && (float)(e->counter - e->last_clock) > e->sr)   /* eine Sekunde ohne Clock: wieder eigenes Tempo */
+    if (e->ext && (float)(e->counter - e->last_clock) > e->sr) {   /* eine Sekunde ohne Clock: wieder eigenes Tempo */
         e->ext = 0;
+        if (e->locked && e->to_next > 1e8f)
+            e->to_next = 0.0f;
+        e->locked = 0;
+    }
 }
 
 void rnd_randomize(rnd_engine *e, uint32_t seed)
