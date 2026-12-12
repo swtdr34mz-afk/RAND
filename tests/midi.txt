@@ -1,0 +1,23 @@
+# MIDI CC (the scheme of every swtdr34mz FM-1 firmware: CC 20-23 the first page's knobs, then 4 a page)
+# PROGRAM CHANGE stays the pattern.
+#   build/host/rand_host tests/midi.txt build/host
+wait 3000
+# OSC 1's first knob (VCO 1 FREQUENCY) from CC 20
+midi B0 14 00
+wait 50
+expect v0 0
+midi B0 14 7F
+wait 50
+expect v0 127
+# FM / NOISE (the third page): CC 28 its FM AMOUNT
+midi B0 1C 40
+wait 50
+expect v8 64
+# PITCH 1-4 (the ninth page): CC 52 step 1's pitch
+midi B0 34 20
+wait 50
+expect spitch0 32
+# VEL 5-8 (the twelfth page) goes on at CC 102: step 5's velocity
+midi B0 66 10
+wait 50
+expect vel5 16

@@ -133,3 +133,33 @@ release with it.
 ## Licence
 
 MPL-2.0. See [CREDITS.md](CREDITS.md).
+
+## MIDI CC
+
+Every knob from MIDI CC (any channel), the same scheme in every swtdr34mz FM-1 firmware: each page's K1-K4, the
+pages in their order, from CC 20 up; 0..127 spread over the knob's range.
+
+| page | K1 | K2 | K3 | K4 |
+|---|---|---|---|---|
+| OSC 1 | 20 | 21 | 22 | 23 |
+| OSC 2 | 24 | 25 | 26 | 27 |
+| FM / NOISE | 28 | 29 | 30 | 31 |
+| ENVELOPES | 32 | 33 | 34 | 35 |
+| FILTER | 36 | 37 | 38 | 39 |
+| OUTPUT | 40 | 41 | 42 | 43 |
+| FX | 44 | 45 | 46 | 47 |
+| SWITCHES | 48 | 49 | 50 | 51 |
+| PITCH 1-4 | 52 | 53 | 54 | 55 |
+| PITCH 5-8 | 56 | 57 | 58 | 59 |
+| VEL 1-4 | 60 | 61 | 62 | 63 |
+| VEL 5-8 | 102 | 103 | 104 | 105 |
+
+**PROGRAM CHANGE** 0..n picks the pattern (as before) (1 = the second, and so on). The pages after the eleventh go on at CC 102 (64 and up are the pedals and the usual controllers).
+
+## v1.2.0: MIDI CC
+
+<!-- no-announce -->
+Every knob from MIDI CC: each page's K1-K4 in the pages' order from CC 20 (OSC 1 20-23 ... VEL 5-8 102-105),
+0..127 over the knob's range - the scheme all swtdr34mz FM-1 firmwares share. The pages after the eleventh go on at CC 102. PROGRAM CHANGE picks the pattern (as before).
+(Thanks eighthblackbird for the wish!)
+

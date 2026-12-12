@@ -553,6 +553,43 @@ static void play_toggle(void)
 }
 
 static volatile int8_t pc_req = -1;      /* MIDI Program Change 0..63 (aus dem Audio-Interrupt) */
+/* MIDI CC, dasselbe Schema in jeder swtdr34mz-FM-1-Firmware: die vier Regler jeder Seite, in der Reihenfolge der Seiten,
+ * ab CC 20 - OSC 1 auf 20-23, OSC 2 auf 24-27 usw. bis 63, VEL 5-8 dann auf 102-105 (ab 64 liegen Pedale und die
+ * üblichen Controller); 0..127 über den ganzen Weg */
+#define CQ 32
+static volatile uint32_t cq[CQ], cq_w, cq_r;
+static void cc_in(uint32_t n, uint32_t v)
+{
+    int i = n >= 102u ? 44 + (int)(n - 102u) : (int)(n - 20u), pg = i / 4, k = i % 4, st;
+    if (pg < NSOUND) {
+        int id = PAGE_P[pg][k];
+        if (id < 0)
+            return;
+        if (RND_PARAMS[id].kind == RK_SWITCH)
+            v = v >= 64u ? 127u : 0u;
+        else if (id == RP_LENGTH || id == RP_DELAY_TIME) {   /* Rasterwerte: auf die Stufe */
+            int nn = id == RP_LENGTH ? 7 : RND_NDIV - 1;
+            v = (uint32_t)((((int)v * nn + 63) / 127 * 127 + nn / 2) / nn);
+        }
+        if (set.v[id] == (uint8_t)v)
+            return;
+        set.v[id] = (uint8_t)v;
+        rnd_set(&eng, id, (float)v / 127.0f);
+    } else {
+        st = (pg == PG_P2 || pg == PG_V2 ? 4 : 0) + k;
+        if (pg >= PG_V1) {
+            set.vel[st] = (uint8_t)v;
+            eng.steps[st].vel = (float)v / 127.0f;
+        } else {
+            set.pitch[st] = (uint8_t)v;
+            eng.steps[st].pitch = (float)v / 127.0f;
+        }
+    }
+    if (pg == ui.page)
+        ui.knob_at[k] = plat_ms();
+    ui.redraw = 1;
+    dirty();
+}
 
 /* ein Platz wird gespielt: sein Klang, seine Reihen, sein Tempo, seine Kabel (ein leerer: nur gewählt) */
 static void pattern_apply(uint32_t p)
@@ -1391,6 +1428,8 @@ static void midi_in(void)
         default:
             if ((st & 0xF0u) == 0xC0u && d1 < NPAT)   /* Program Change: Pattern 1-64 */
                 pc_req = (int8_t)d1;
+            else if ((st & 0xF0u) == 0xB0u && ((d1 >= 20u && d1 < 64u) || (d1 >= 102u && d1 < 106u)) && cq_w - cq_r < CQ)
+                cq[cq_w++ % CQ] = d1 | d2 << 8;   /* ein Regler (CC 20 ...): für app_frame */
             else if ((st & 0xF0u) == 0x90u && d2)      /* eine Note: die Stimme, C4 = Grundton, ±2 Oktaven */
                 rnd_trigger(&eng, 0.5f + ((float)d1 - 60.0f) / 48.0f, (float)d2 / 127.0f);
             break;
@@ -1509,6 +1548,11 @@ void app_frame(void)
     ann_tick(now);
     ui.playing = (uint8_t)(rnd_running(&eng) || play_req == 1);
     s = rnd_step_now(&eng);
+    while (cq_r != cq_w) {               /* MIDI CC aus dem Audio-Interrupt */
+        uint32_t q = cq[cq_r % CQ];
+        cq_r++;
+        cc_in(q & 0x7Fu, q >> 8 & 0x7Fu);
+    }
     if (pc_req >= 0) {                   /* MIDI Program Change: ein Pattern */
         int8_t p = pc_req;
         pc_req = -1;
@@ -1567,6 +1611,14 @@ void app_frame(void)
 #ifdef PLAT_HOST
 int app_expect(const char *what, int *got)
 {
+    if (!strncmp(what, "v", 1) && what[1] >= '0' && what[1] <= '9') {   /* vN: ein Klang-Parameter */
+        *got = set.v[what[2] ? (what[1] - '0') * 10 + what[2] - '0' : what[1] - '0'];
+        return 1;
+    }
+    if (!strncmp(what, "spitch", 6) && what[6] >= '0' && what[6] <= '7') {
+        *got = set.pitch[what[6] - '0'];
+        return 1;
+    }
     if (!strcmp(what, "playing"))
         *got = ui.playing;
     else if (!strcmp(what, "step"))
