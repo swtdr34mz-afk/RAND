@@ -320,6 +320,7 @@ static struct {
     int8_t src;                          /* die gehaltene schwarze Taste: ein Ausgang (-1: keiner) */
     uint8_t src_used;                    /* mit ihr gesteckt oder gedreht */
     int8_t in_show;                      /* eine weiße Taste allein: was in diesen Eingang geht */
+    int8_t hold;                         /* SEQ-Seiten: weiße Taste 1-8 gehalten = dieser Step an K1/K2 (-1: keiner) */
     uint32_t in_until;
     uint32_t rec_t, save_t;
     uint8_t rec_stage;                   /* REC gehalten: 1 neu geladen, 2 ab Werk */
@@ -474,6 +475,13 @@ static knob_t knob_of(int k)
     }
     if (ui.page < NSOUND) {
         kb.id = PAGE_P[ui.page][k];
+        return kb;
+    }
+    if (ui.hold >= 0) {                  /* gehaltener Step: K1 Tonhöhe, K2 Lautstärke, K3/K4 nichts */
+        if (k < 2) {
+            kb.step = ui.hold;
+            kb.vel = k == 1;
+        }
         return kb;
     }
     kb.step = (ui.page == PG_P2 || ui.page == PG_V2 ? 4 : 0) + k;   /* wie am DFAM: ein Regler pro Step */
@@ -772,11 +780,18 @@ static void input(void)
         ui.src = (int8_t)src;
         ui.redraw = 1;
     }
+    if (ui.hold >= 0 && (ui.src >= 0 || ui.page < NSOUND || !(keys >> WK[ui.hold] & 1u))) {
+        ui.hold = -1;                    /* Step-Taste losgelassen: zurück zu den vier Steps der Seite */
+        ui.redraw = 1;
+    }
     for (i = 0; i < 16u; i++) {          /* die Eingänge */
         uint32_t bit = 1u << WK[i];
         if ((keys & bit) && !(ui.keys & bit)) {
             if (ui.src >= 0) {
                 patch_key((int)i);
+            } else if (ui.page >= NSOUND && i < RND_STEPS) {   /* SEQ-Seiten: Taste 1-8 hält den Step */
+                ui.hold = (int8_t)i;
+                ui.redraw = 1;
             } else {
                 ui.in_show = (int8_t)i;
                 ui.in_until = plat_ms() + 1500u;
@@ -1064,8 +1079,8 @@ static void draw_knob(int k, int32_t cx, int32_t y, uint32_t now)
         if (kb.amt) {
             text_cat(name, "AMOUNT");
         } else {
-            text_cat(name, "STEP ");
-            int_text(kb.step + 1, name + 5);
+            text_cat(name, ui.hold < 0 ? "STEP " : kb.vel ? "VEL " : "PITCH ");
+            int_text(kb.step + 1, name + txt_len(name));
         }
         bipolar = !kb.vel || kb.amt;
         t[0] = 0;
@@ -1226,7 +1241,7 @@ static void draw_steps(int32_t s)
     for (i = 0; i < RND_STEPS; i++) {
         int32_t cx = 31 + (int32_t)i * 26;
         const rnd_step *st = &eng.steps[i];
-        int in = (int32_t)i < len, cur = (int32_t)i == s, held = 0, on = st->vel > 0.004f;
+        int in = (int32_t)i < len, cur = (int32_t)i == s, held = (int32_t)i == ui.hold, on = st->vel > 0.004f;
         char n[4];
         if (!in) {
             disc(cx, 17, 9, RGB(30, 30, 33));
@@ -1234,7 +1249,10 @@ static void draw_steps(int32_t s)
             ctext(cx, 76, &FONT_XS, "-", RGB(60, 60, 64));
             continue;
         }
-        if (ui.page >= PG_P1 && (int)(i / 4u) == (ui.page == PG_P2 || ui.page == PG_V2))   /* an K1..K4: Ring */
+        if (held) {                      /* gehaltene Taste: beide Knöpfe des Steps mit Ring */
+            disc(cx, 17, 11, C_LED);
+            disc(cx, 62, 11, C_LED);
+        } else if (ui.hold < 0 && ui.page >= PG_P1 && (int)(i / 4u) == (ui.page == PG_P2 || ui.page == PG_V2))   /* an K1..K4: Ring */
             disc(cx, ui.page < PG_V1 ? 17 : 62, 11, C_LABEL);
         moog_knob(cx, 17, 9, st->pitch, held, 1, 0);
         led(cx, 40, cur && on);
@@ -1263,7 +1281,7 @@ static void draw_steps(int32_t s)
             text_cat(c, eng.v.ncab == 1 ? " CABLE" : " CABLES");
             cv_text(10, 84, &FONT_XS, c, C_LED);
         } else {
-            cv_text(10, 84, &FONT_XS, "KEYS: PATCHBAY", RGB(70, 70, 76));
+            cv_text(10, 84, &FONT_XS, ui.page >= NSOUND ? "KEYS 1-8: HOLD A STEP" : "KEYS: PATCHBAY", RGB(70, 70, 76));
         }
     }
 }
@@ -1407,6 +1425,7 @@ void app_init(void)
     ui.next = -1;
     ui.src = -1;
     ui.in_show = -1;
+    ui.hold = -1;
 }
 
 /* MIDI rein: Clock und Transport (RAND rastet an den Impulsen ein), Program Change, Noten */
@@ -1528,6 +1547,7 @@ void app_ui_init(void)
     lcd_fill(0, 0, 240, 240, C_PANEL);
     ui.src = -1;
     ui.in_show = -1;
+    ui.hold = -1;
     ui.step_drawn = -2;
     ui.redraw = 1;
 }
