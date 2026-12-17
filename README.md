@@ -61,6 +61,10 @@ Laid out like the EDGE's panel.
 
 The steps under the knobs get a white ring. A velocity of 0 silences a step.
 
+**Hold a step:** on the SEQ pages, hold one of the first eight white keys: K1 sets that step's pitch, K2 its
+velocity, both of its knobs get a red ring. Let go and the page is as it was. (On the sound pages the white keys stay
+the patchbay's inputs.)
+
 A knob that has nothing to act on right now says why in red under it, for example `LVL2=0` on the OSC 2 page while
 VCO 2 is muted, `DLY=0` for the delay time while the delay is off, or `FLAT` for SEQ PITCH while all eight pitch knobs
 stand alike.
@@ -163,3 +167,9 @@ Every knob from MIDI CC: each page's K1-K4 in the pages' order from CC 20 (OSC 1
 0..127 over the knob's range - the scheme all swtdr34mz FM-1 firmwares share. The pages after the eleventh go on at CC 102. PROGRAM CHANGE picks the pattern (as before).
 (Thanks eighthblackbird for the wish!)
 
+
+## v1.3.0: Hold a step
+
+On the SEQ pages, hold one of the first eight white keys and K1 / K2 set that step's pitch and velocity directly - no
+more paging between PITCH 1-4, 5-8 and VEL 1-4, 5-8. Let go and you are back where you were.
+(Thanks keita99 for the idea!)
